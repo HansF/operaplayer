@@ -1,12 +1,14 @@
-// Mirrors CONTRACT.md section 3.
+// Mirrors CONTRACT.md section 3 (plus "Countertenor" and "Bass-Baritone", which the full catalog uses).
 export type Vowel = "a" | "e" | "i" | "o" | "u";
 export type CoreTechnique = "breathy" | "straight" | "vibrato" | "belt" | "trill";
 export type VoiceType =
   | "Soprano"
   | "Mezzo-Soprano"
   | "Alto"
+  | "Countertenor"
   | "Tenor"
   | "Baritone"
+  | "Bass-Baritone"
   | "Bass";
 
 export interface SingerProfile {

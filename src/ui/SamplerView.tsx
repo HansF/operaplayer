@@ -5,6 +5,7 @@ import { clamp, noteName } from "../audio/music";
 import type { Adsr } from "../audio/SamplerSynth";
 import { VOICE_ORDER } from "../audio/VocalBankLoader";
 import type { SamplesManifest } from "../types/samples";
+import { useTick } from "./hooks";
 import { Panel, pct, secs, Slider, Toggle } from "./controls";
 import { Keyboard, QWERTY } from "./Keyboard";
 import { MorphPad } from "./MorphPad";
@@ -19,6 +20,8 @@ interface Props {
 
 export function SamplerView({ engine, manifest, active, reverb, onReverb }: Props) {
   const { sampler, bank, midi, waveform } = engine;
+  // the roster grows as full-corpus annotation shards arrive
+  const tick = useTick(bank.changed);
   const [params, setParams] = useState<MorphParams>({ x: 0, y: 0.25, voiceMode: "switch", singerId: "", z: 0 });
   const [adsr, setAdsr] = useState<Adsr>(sampler.adsr);
   const [octave, setOctave] = useState(4);
@@ -33,7 +36,7 @@ export function SamplerView({ engine, manifest, active, reverb, onReverb }: Prop
     sampler.setParams(params);
     const timer = setTimeout(() => sampler.prefetch(base, base + 12), 120);
     return () => clearTimeout(timer);
-  }, [sampler, params, base, manifest]);
+  }, [sampler, params, base, manifest, tick]);
 
   useEffect(() => {
     sampler.adsr = adsr;
@@ -127,6 +130,7 @@ export function SamplerView({ engine, manifest, active, reverb, onReverb }: Prop
                 <span className="voice-type">{type}</span>
                 <span className="chips">
                   {members.length === 0 && <em>not in this bank</em>}
+                  {bank.fullSingers.size > 0 && members.length > 0 && members.every((s) => bank.fullSingers.has(s.id)) && <span className="sr-only">full corpus</span>}
                   {members.map((s) => {
                     const weight = params.voiceMode === "blend" ? (blend.find((b) => b.item.id === s.id)?.weight ?? 0) ** 2 : s.id === singer?.id ? 1 : 0;
                     return (

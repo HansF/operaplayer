@@ -1,5 +1,7 @@
 data/raw/
 data/extracted/
+data/full_samples/
+data/full_annotations/
 data/*.duckdb*
 .venv/
 node_modules/

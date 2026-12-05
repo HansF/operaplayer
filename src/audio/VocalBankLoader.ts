@@ -1,9 +1,10 @@
 import * as Tone from "tone";
 import type { SamplesManifest, SingerProfile, VocalNoteSample, VoiceType, Vowel } from "../types/samples";
+import { Emitter } from "./emitter";
 import { prepareLoop } from "./loop";
 import { midiToHz } from "./music";
 
-export const VOICE_ORDER: VoiceType[] = ["Soprano", "Mezzo-Soprano", "Alto", "Tenor", "Baritone", "Bass"];
+export const VOICE_ORDER: VoiceType[] = ["Soprano", "Mezzo-Soprano", "Alto", "Countertenor", "Tenor", "Baritone", "Bass-Baritone", "Bass"];
 
 export interface LoadedNote {
   sample: VocalNoteSample;
@@ -28,9 +29,21 @@ const TECHNIQUE_FALLBACK: Record<string, string[]> = {
 /** Decoded audio kept in memory before the least recently used take is dropped. */
 const CACHE_SECONDS = 900;
 
+export const sortSingers = (list: SingerProfile[]) =>
+  [...list].sort((a, b) => VOICE_ORDER.indexOf(a.voice_type) - VOICE_ORDER.indexOf(b.voice_type) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+
+/** Decodes `slice:<trackId>:<start>:<end>` note URLs out of full-corpus recordings. */
+export type SliceSource = (trackId: string, start: number, end: number) => Promise<AudioBuffer>;
+
 export class VocalBankLoader {
   manifest: SamplesManifest | null = null;
   singers: SingerProfile[] = [];
+  /** Fires when the roster or note index changes (full-corpus shards arriving). */
+  readonly changed = new Emitter<void>();
+  sliceSource: SliceSource | null = null;
+  /** Singers whose notes now come from full-corpus annotations. */
+  readonly fullSingers = new Set<string>();
+  private roster: SingerProfile[] = [];
   private index = new Map<string, VocalNoteSample[]>();
   private bySinger = new Map<string, VocalNoteSample[]>();
   private ready = new Map<string, LoadedNote>();
@@ -58,10 +71,36 @@ export class VocalBankLoader {
       push(this.index, `${note.singer_id}|${note.vowel}|${note.technique}`, note);
       push(this.bySinger, note.singer_id, note);
     }
-    this.singers = manifest.singers
-      .filter((s) => this.bySinger.has(s.id))
-      .sort((a, b) => VOICE_ORDER.indexOf(a.voice_type) - VOICE_ORDER.indexOf(b.voice_type) || a.id.localeCompare(b.id));
+    this.fullSingers.clear();
+    this.roster = manifest.singers;
+    this.refreshSingers();
     return manifest;
+  }
+
+  /** Switches the roster to the full corpus singers (notes arrive per singer via setFullNotes). */
+  setRoster(singers: SingerProfile[]) {
+    const known = new Map(this.roster.map((s) => [s.id, s]));
+    for (const s of singers) known.set(s.id, s);
+    this.roster = [...known.values()];
+    this.refreshSingers();
+  }
+
+  /** Replaces a singer's notes with slices of their full-corpus recordings. */
+  setFullNotes(singerId: string, notes: VocalNoteSample[]) {
+    if (!notes.length) return;
+    for (const key of [...this.index.keys()]) if (key.startsWith(`${singerId}|`)) this.index.delete(key);
+    this.bySinger.set(singerId, []);
+    for (const note of notes) {
+      push(this.index, `${note.singer_id}|${note.vowel}|${note.technique}`, note);
+      push(this.bySinger, note.singer_id, note);
+    }
+    this.fullSingers.add(singerId);
+    this.refreshSingers();
+  }
+
+  private refreshSingers() {
+    this.singers = sortSingers(this.roster.filter((s) => (this.bySinger.get(s.id)?.length ?? 0) > 0));
+    this.changed.emit();
   }
 
   singer(id: string | null | undefined) {
@@ -152,6 +191,11 @@ export class VocalBankLoader {
   }
 
   private async decode(url: string): Promise<AudioBuffer> {
+    if (url.startsWith("slice:")) {
+      const m = /^slice:(.+):([\d.]+):([\d.]+)$/.exec(url);
+      if (!m || !this.sliceSource) throw new Error(`No slice source for ${url}`);
+      return this.sliceSource(m[1], Number(m[2]), Number(m[3]));
+    }
     const res = await fetch(assetUrl(url));
     if (!res.ok) throw new Error(`${url} (${res.status})`);
     return Tone.getContext().rawContext.decodeAudioData(await res.arrayBuffer());

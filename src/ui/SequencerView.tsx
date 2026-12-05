@@ -5,19 +5,21 @@ import { euclid } from "../audio/euclid";
 import { noteName } from "../audio/music";
 import { PRESETS, STEPS, type Lane, type Pattern, type SeqSettings, type Step } from "../audio/pattern";
 import type { SamplesManifest, Vowel, CoreTechnique } from "../types/samples";
+import { useTick } from "./hooks";
 import { Panel, pct, Slider, Toggle } from "./controls";
 
 const NOTES = Array.from({ length: 53 }, (_, i) => 36 + i);
 
 export const SequencerView = memo(function SequencerView({ engine, manifest }: { engine: Engine; manifest: SamplesManifest }) {
   const { sequencer, bank } = engine;
+  const tick = useTick(bank.changed);
   const [preset, setPreset] = useState(Object.keys(PRESETS)[0]);
   const [pattern, setPattern] = useState<Pattern>(() => PRESETS[Object.keys(PRESETS)[0]]());
   const [selected, setSelected] = useState({ lane: 0, step: 8 });
   const [head, setHead] = useState(-1);
   const [playing, setPlaying] = useState(sequencer.isPlaying);
 
-  useEffect(() => sequencer.setPattern(pattern), [sequencer, pattern, manifest]);
+  useEffect(() => sequencer.setPattern(pattern), [sequencer, pattern, manifest, tick]);
   useEffect(() => sequencer.playhead.on(setHead), [sequencer]);
   useEffect(() => sequencer.playing.on(setPlaying), [sequencer]);
 

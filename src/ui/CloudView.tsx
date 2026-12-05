@@ -4,18 +4,34 @@ import { Play, Square, Snowflake } from "lucide-react";
 import type { Engine } from "../audio/engine";
 import type { CloudParams } from "../audio/GrainCloud";
 import { clamp, noteName, hzToMidi } from "../audio/music";
-import type { SamplesManifest } from "../types/samples";
+import type { FullCatalog, FullTrackEntry } from "../types/catalog";
+import { categoryLabel, techniqueLabel, trackTitle } from "../audio/Catalog";
 import { Panel, pct, secs, Slider, Toggle } from "./controls";
 import { useCanvasLoop } from "./hooks";
 
-export const CloudView = memo(function CloudView({ engine, manifest, active }: { engine: Engine; manifest: SamplesManifest; active: boolean }) {
-  const { cloud, bank } = engine;
-  const [chosen, setChosen] = useState("");
+interface Props {
+  engine: Engine;
+  catalog: FullCatalog;
+  active: boolean;
+  /** recording sent from the Vault, if any */
+  source: FullTrackEntry | null;
+  onSource: (t: FullTrackEntry) => void;
+}
+
+/** Full-length excerpts and long tones make the best clouds. */
+const cloudable = (t: FullTrackEntry) => t.category === "excerpts" || t.category === "long_tones";
+
+export const CloudView = memo(function CloudView({ engine, catalog, active, source, onSource }: Props) {
+  const { cloud, tracks } = engine;
   const [params, setParams] = useState<CloudParams>(cloud.params);
   const [buffer, setBuffer] = useState<Tone.ToneAudioBuffer | null>(null);
   const [status, setStatus] = useState("");
   const [running, setRunning] = useState(cloud.isRunning);
-  const excerpt = manifest.excerpts.find((e) => e.id === chosen) ?? manifest.excerpts[0];
+  const playableCloud = useMemo(() => catalog.tracks.filter((t) => cloudable(t) && tracks.playable(t)), [catalog, tracks, engine.corpus]);
+  const excerpt = source ?? playableCloud.find((t) => t.song === "Caro Mio Ben") ?? playableCloud[0];
+  const [singer, setSinger] = useState("");
+  const singerId = singer || excerpt?.singer_id || "";
+  const options = useMemo(() => playableCloud.filter((t) => t.singer_id === singerId), [playableCloud, singerId]);
   // Excerpts are only decoded once this mode has been opened.
   const [opened, setOpened] = useState(active);
   if (active && !opened) setOpened(true);
@@ -26,11 +42,12 @@ export const CloudView = memo(function CloudView({ engine, manifest, active }: {
     if (!opened) return;
     let stale = false;
     setBuffer(null);
-    if (!excerpt) return setStatus("This bank has no excerpts.");
+    if (!excerpt) return setStatus("No playable recordings on this host.");
     setStatus("Decoding…");
-    bank.loadRaw(excerpt.url).then(
-      (b) => {
+    tracks.load(excerpt).then(
+      (loaded) => {
         if (stale) return;
+        const b = new Tone.ToneAudioBuffer(loaded.buffer);
         cloud.setBuffer(b);
         setBuffer(b);
         setStatus("");
@@ -40,7 +57,7 @@ export const CloudView = memo(function CloudView({ engine, manifest, active }: {
     return () => {
       stale = true;
     };
-  }, [opened, bank, cloud, excerpt?.url, manifest]);
+  }, [opened, tracks, cloud, excerpt]);
 
   const peaks = useMemo(() => {
     if (!buffer) return null;
@@ -101,9 +118,22 @@ export const CloudView = memo(function CloudView({ engine, manifest, active }: {
         aside={
           <div className="toolbar">
             <label className="field">
-              <span>Excerpt</span>
-              <select value={excerpt?.id ?? ""} onChange={(e) => setChosen(e.target.value)}>
-                {manifest.excerpts.map((x) => <option key={x.id} value={x.id}>{x.title} · {bank.singer(x.singer_id)?.label ?? x.singer_id}</option>)}
+              <span>Singer</span>
+              <select value={singerId} onChange={(e) => setSinger(e.target.value)}>
+                {catalog.singers.filter((s) => playableCloud.some((t) => t.singer_id === s.id)).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>Source · {options.length}</span>
+              <select
+                value={excerpt?.singer_id === singerId ? excerpt.id : ""}
+                onChange={(e) => {
+                  const t = options.find((x) => x.id === e.target.value);
+                  if (t) onSource(t);
+                }}
+              >
+                {excerpt?.singer_id !== singerId && <option value="">Choose…</option>}
+                {options.map((x) => <option key={x.id} value={x.id}>{categoryLabel(x.category)} · {x.song ?? techniqueLabel(x.technique)}{x.vowel ? ` “${x.vowel}”` : ""} · {x.duration_s.toFixed(1)}s</option>)}
               </select>
             </label>
             <button type="button" className="btn primary" disabled={!buffer && !running} onClick={() => (running ? cloud.stop() : cloud.start())}>
@@ -132,7 +162,7 @@ export const CloudView = memo(function CloudView({ engine, manifest, active }: {
           <input ref={slider} type="range" min={0} max={1} step={0.001} defaultValue={cloud.positionAt()} onChange={(e) => cloud.seek(Number(e.target.value))} />
         </label>
         <p className="readout" role="status">
-          {status || (excerpt && `${excerpt.voice_type} · ${excerpt.technique} · ${excerpt.duration_s.toFixed(1)} s · root ${noteName(hzToMidi(excerpt.median_f0))}`)}
+          {status || (excerpt && `${trackTitle(excerpt)} · ${excerpt.voice_type} · ${techniqueLabel(excerpt.technique)} · ${(buffer?.duration ?? excerpt.duration_s).toFixed(1)} s${excerpt.median_f0 ? ` · root ${noteName(hzToMidi(excerpt.median_f0))}` : ""}`)}
         </p>
       </Panel>
 
